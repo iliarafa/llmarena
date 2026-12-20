@@ -14,7 +14,7 @@ export const V2_PACKS: Record<number, { amount: number; name: string }> = {
 };
 
 export const V2_MAX_PROMPT_CHARS = 32_000; // ~8k tokens
-export const V2_MAX_OUTPUT_TOKENS = 4096; // per model, reasoning included
+export const V2_MAX_OUTPUT_TOKENS = 8192; // per model, reasoning included; flagship thinking can exhaust 4096
 
 export type Wallet = { id: string; token: string; user_id: string | null; tokens: number };
 
