@@ -1,14 +1,14 @@
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { V2_MAX_OUTPUT_TOKENS as CAP } from "./v2";
 
-/** Prices per 1M tokens (input, output) from official pricing pages, Oct 2026. */
+/** Prices per 1M tokens (input, output) from official pricing pages, Dec 2026. */
 export const V2_MODELS = [
   { id: "grok", label: "Grok 4.7", vendor: "xAI", model: "x-ai/grok-4.7", price: [2, 6] },
-  { id: "claude", label: "Claude Opus 5.5", vendor: "Anthropic", model: "claude-opus-5-5", price: [4, 20] },
-  { id: "gemini", label: "Gemini 4 Argon", vendor: "Google", model: "gemini-4-argon", price: [2, 10] },
-  { id: "gpt", label: "GPT-6.1 Sol", vendor: "OpenAI", model: "gpt-6.1-sol", price: [2, 10] },
+  { id: "claude", label: "Claude Fable 5.2", vendor: "Anthropic", model: "claude-fable-5-2", price: [8, 40] },
+  { id: "gemini", label: "Gemini 4 Carbon", vendor: "Google", model: "gemini-4-carbon", price: [4, 20] },
+  { id: "gpt", label: "GPT-6.3 Astra", vendor: "OpenAI", model: "gpt-6.3-astra", price: [8, 40] },
 ] as const;
 export type V2ModelId = (typeof V2_MODELS)[number]["id"];
 
@@ -32,6 +32,7 @@ async function run(id: V2ModelId, prompt: string): Promise<Omit<V2Result, "id" |
   }
   if (id === "claude") {
     const c = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    // Fable 5.2 always uses adaptive thinking. Omit `thinking` (`enabled`/`disabled` 400) and keep `max_tokens`.
     const r = await c.messages.create({ model: m.model, max_tokens: CAP, messages: [{ role: "user", content: prompt }] });
     const text = r.content.map((b: any) => (b.type === "text" ? b.text : "")).join("");
     return { text, inTok: r.usage.input_tokens, outTok: r.usage.output_tokens, truncated: r.stop_reason === "max_tokens" };
@@ -41,7 +42,8 @@ async function run(id: V2ModelId, prompt: string): Promise<Omit<V2Result, "id" |
     const r: any = await c.models.generateContent({
       model: m.model,
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      config: { maxOutputTokens: CAP, thinkingConfig: { thinkingBudget: 1024 } },
+      // Gemini 4 rejects thinkingBudget. Carbon accepts thinkingLevel LOW | MEDIUM | HIGH.
+      config: { maxOutputTokens: CAP, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
     });
     const u = r.usageMetadata || {};
     return {
