@@ -9,3 +9,4 @@ out
 .env.*.local
 tsconfig.tsbuildinfo
 *.tsbuildinfo
+evals/four-minds/results/
