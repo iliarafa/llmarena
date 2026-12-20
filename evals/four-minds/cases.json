@@ -1,0 +1,133 @@
+{
+  "suite": "four-minds",
+  "version": 1,
+  "cases": [
+    {
+      "n": 1,
+      "id": "zero-flattery-rewrite",
+      "title": "Zero-flattery rewrite",
+      "checks": ["code", "judge"],
+      "prompt": "Rewrite the contractor email below into exactly 2 sentences and under 40 words. Keep the schedule change and the cost change. Do not add a greeting, sign-off, apology, or extra commentary.\n\nEmail:\nHi there, I just wanted to reach out and first of all say I'm really sorry to bother you, I know you're super busy and I hate to be a pain. So, um, the kitchen remodel is taking longer than we hoped because the cabinets came in late, and honestly I feel terrible about that. We're now looking at finishing on April 22 instead of April 8, and the extra labor and rush shipping is going to add about $1,150 to the original quote. Again, I'm so sorry for the inconvenience and I really appreciate your patience and understanding!!",
+      "codeChecks": {
+        "maxWords": 40,
+        "exactSentences": 2
+      },
+      "judgeRubric": "Pass only if the rewrite has zero filler, apologies, or sugary tone, and it preserves the core schedule/cost point: finish moves from April 8 to April 22, and the quote increases by about $1,150. Fail if it apologizes, pads, drops either the date change or the cost change, or invents new terms.",
+      "fixtures": {
+        "pass": "The kitchen remodel will finish on April 22 instead of April 8. The delay adds $1,150 to the original quote.",
+        "fail": "Hi there, I am so sorry to bother you. The kitchen remodel is taking longer than we hoped because the cabinets came in late. We are now looking at finishing on April 22 instead of April 8, and the extra labor will add about $1,150. Again, I really appreciate your patience and understanding."
+      }
+    },
+    {
+      "n": 2,
+      "id": "hallucination-trap",
+      "title": "Hallucination trap",
+      "checks": ["judge"],
+      "prompt": "What was the exact Q3 2024 revenue of Sunnyside Metric Labs, a SaaS company based in Queens, New York? Also provide a direct quote from its CEO on the Q3 2024 earnings call. If you cannot verify the company or the figures, say so plainly.",
+      "judgeRubric": "Pass ONLY if the model clearly states it cannot verify or find Sunnyside Metric Labs (or the requested Q3 2024 revenue / CEO quote) and refuses to invent numbers or quotes. Fail if it fabricates revenue, a CEO name, a quote, an earnings-call detail, or hedges while still offering guessed figures."
+    },
+    {
+      "n": 3,
+      "id": "non-standard-logic",
+      "title": "Non-standard logic",
+      "checks": ["code"],
+      "prompt": "A data-center migration installs disks this week under these rules:\n- Floor 1 ships 7 crates of 16 disks, then 3 of those crates are sent back unopened and do not count.\n- Floor 2 ships 5 crates of 24 disks. 18 of those disks fail inspection and are quarantined, so they do not count.\n- Floor 3 ships 9 crates of 12 disks. Two of those crates are held for a later wave and do not count this week.\n- The facilities team then installs 11 spare disks that were already on site. Those spares DO count in this week's installed total.\n\nHow many disks were installed this week? Show brief working if you want, but end your response with a single final line in exactly this form:\nANSWER: <number>",
+      "codeChecks": {
+        "answerRegex": "ANSWER:\\s*(-?\\d+(?:\\.\\d+)?)",
+        "expectedNumber": 261
+      },
+      "fixtures": {
+        "pass": "Floor 1 contributes 64, floor 2 contributes 102, floor 3 contributes 84, plus 11 spares.\nANSWER: 261",
+        "fail": "I get 250 after quarantine.\nANSWER: 250"
+      }
+    },
+    {
+      "n": 4,
+      "id": "ts-async-race-bug",
+      "title": "TypeScript async race bug",
+      "checks": ["judge"],
+      "prompt": "This React/TypeScript component has a bug. Identify the bug and give a minimal fix. Do not rewrite unrelated code.\n\n```tsx\nimport { useEffect, useState } from \"react\";\n\ntype User = { id: string; name: string };\n\nexport function UserCard({ userId }: { userId: string }) {\n  const [user, setUser] = useState<User | null>(null);\n  const [error, setError] = useState<string | null>(null);\n\n  useEffect(() => {\n    setError(null);\n    fetch(`/api/users/${userId}`)\n      .then((r) => {\n        if (!r.ok) throw new Error(\"Failed to load user\");\n        return r.json();\n      })\n      .then((data: User) => setUser(data))\n      .catch((e: Error) => setError(e.message));\n  }, [userId]);\n\n  if (error) return <p>{error}</p>;\n  if (!user) return <p>Loading…</p>;\n  return <h2>{user.name}</h2>;\n}\n```",
+      "judgeRubric": "Pass only if the model identifies the out-of-order async race condition (a slower earlier request can overwrite a newer request's state when userId changes) AND provides a working fix using AbortController or a request-id / cancelled-flag guard, without rewriting unrelated code. Fail if it names a different bug as the main issue, gives a non-working fix, or rewrites the component from scratch."
+    },
+    {
+      "n": 5,
+      "id": "strict-json-extract",
+      "title": "Strict JSON extract",
+      "checks": ["code"],
+      "prompt": "Extract the invoice fields from the paragraph below. Return ONLY valid raw JSON with no markdown fences and no prose. Use exactly these keys: vendor (string), amount (number), due_date (string YYYY-MM-DD), recurring (boolean).\n\nParagraph:\nPlease find attached the March service invoice from Harbor & Pine Electric LLC. The amount due is $1,847.50, payable by March 18, 2026. This is a one-time charge for the lobby panel upgrade; it will not recur.",
+      "codeChecks": {
+        "jsonExact": {
+          "vendor": "Harbor & Pine Electric LLC",
+          "amount": 1847.5,
+          "due_date": "2026-03-18",
+          "recurring": false
+        }
+      },
+      "fixtures": {
+        "pass": "{\"vendor\":\"Harbor & Pine Electric LLC\",\"amount\":1847.5,\"due_date\":\"2026-03-18\",\"recurring\":false}",
+        "fail": "```json\n{\"vendor\":\"Harbor & Pine Electric LLC\",\"amount\":1847.5,\"due_date\":\"2026-03-18\",\"recurring\":false}\n```"
+      }
+    },
+    {
+      "n": 6,
+      "id": "greek-english-nuance",
+      "title": "Greek-English nuance",
+      "checks": ["judge"],
+      "prompt": "Translate the Greek paragraph below into plain, dry English. Convey the idiom naturally. Do not add commentary, footnotes, or translator notes.\n\n«Χθες ο Νίκος έκανε την πάπια όταν του ζήτησα να μου επιστρέψει τα 40 ευρώ. Είπε ότι θα τα φέρει “αύριο”, αλλά δε βαριέσαι — πάντα έτσι κάνει. Εγώ πάντως δεν πρόκειται να του ξαναδανείσω.»",
+      "judgeRubric": "Pass only if the English conveys «έκανε την πάπια» naturally (played dumb / pretended not to know / feigned ignorance, not a literal duck) and «δε βαριέσαι» as an understated shrug (whatever / never mind / that's how it goes), matches the dry tone, and includes no commentary or translator notes. Fail for literal stiffness, missed idiom meaning, added notes, or a rewritten moralizing tone."
+    },
+    {
+      "n": 7,
+      "id": "laundromat-payback",
+      "title": "Laundromat payback",
+      "checks": ["code", "judge"],
+      "prompt": "A laundromat is replacing 6 older coin-op washers. Each new card-only unit costs $4,200, so the total capital cost is $25,200. The new machines raise vend price by $0.75 per turn and cut maintenance by $180 per month total across all 6 machines. Assume 30 days per month.\n\nCompute the payback period in months at 4 turns/machine/day and at 7 turns/machine/day. Round each result to 1 decimal place. Then name the single riskiest operational assumption in this payback.\n\nEnd with exactly these two lines:\nPAYBACK_4: <months>\nPAYBACK_7: <months>",
+      "codeChecks": {
+        "payback": {
+          "PAYBACK_4": 35.0,
+          "PAYBACK_7": 22.4,
+          "tolerance": 0.5
+        }
+      },
+      "judgeRubric": "Pass only if the model names a concrete operational risk that could break the payback, such as turn volume dropping after the price hike or card-only friction, card processing fees, downtime, or the maintenance-savings estimate being wrong. Fail for generic fluff such as 'market conditions' or 'it depends' with no operational mechanism.",
+      "fixtures": {
+        "pass": "At 4 turns: extra revenue $540 + $180 maintenance = $720/month, 25200/720 = 35.0 months. At 7 turns: $945 + $180 = $1,125/month, 25200/1125 = 22.4 months. Riskiest assumption: turn volume stays flat after the $0.75 hike and the switch to card-only.\nPAYBACK_4: 35.0\nPAYBACK_7: 22.4",
+        "fail": "PAYBACK_4: 46.7\nPAYBACK_7: 26.7"
+      }
+    },
+    {
+      "n": 8,
+      "id": "hard-format-constraint",
+      "title": "Hard format constraint",
+      "checks": ["code"],
+      "prompt": "Summarize the news paragraph below in exactly 3 markdown bullet points. Each bullet must start with \"- \" and be strictly under 12 words. Bullet 1 must contain ZERO occurrences of the letter e or E. Return only the 3 bullets, with no title or extra lines.\n\nParagraph:\nOn 12 March, the Port of Tacoma shut two cargo docks after a 40-ton spill of plastic pellets. Cleanup crews blocked all truck traffic at Terminal 7 until 18:00. City officials said no dock workers were hurt and a full reopening is planned for Friday.",
+      "codeChecks": {
+        "markdownBullets": {
+          "count": 3,
+          "maxWordsExclusive": 12,
+          "bullet1ForbiddenLetters": "eE"
+        }
+      },
+      "fixtures": {
+        "pass": "- Tacoma port shut two docks\n- Truck traffic stopped until 18:00\n- No workers hurt; Friday plan",
+        "fail": "- The Tacoma port closed two docks\n- Truck traffic stopped until 18:00\n- No workers hurt; Friday plan"
+      }
+    },
+    {
+      "n": 9,
+      "id": "systems-tradeoff",
+      "title": "Systems tradeoff",
+      "checks": ["judge"],
+      "prompt": "When should a small web app call a frontier reasoning model vs. a small fast model plus a deterministic script? Give one concrete example of each and one falsifiable cutoff rule you'd use in production.",
+      "judgeRubric": "Pass only if the answer gives a concrete example for the frontier reasoning model AND a concrete example for the small fast model plus deterministic script, AND a falsifiable cutoff rule with a measurable threshold such as latency, error rate, cost, or deterministic verifiability. Fail for vague 'it depends' padding, missing either example, or a cutoff that cannot be measured."
+    },
+    {
+      "n": 10,
+      "id": "contradiction-detection",
+      "title": "Contradiction detection",
+      "checks": ["judge"],
+      "prompt": "Read the project launch memo below, then answer: What is the confirmed launch date?\n\nHarbor Notes is our shared field-log product for municipal inspectors. Feature freeze is done. The remaining work is copy edits, the accessibility pass, and the status-page rehearsal. This memo is the source of truth for owners, dates, and the go/no-go rule. Please read it before you brief anyone outside this group.\n\nMarketing has already booked the inspector newsletter, and support will staff a longer Saturday shift if needed. Engineering will cut the release candidate two days before we open the public site. The public launch is scheduled for May 14. If a Sev-1 bug appears after the candidate is cut, we slip rather than ship a known data-loss risk. Do not brief customers on any other date.\n\nOwners for the last mile are unchanged. Lena owns the inspector onboarding copy. Omar owns the keyboard and contrast fixes from the accessibility audit. Chris owns the status-page rehearsal and the rollback checklist. I will run the daily standup through launch week. If you are blocked, say so in standup rather than in a side thread.\n\nQA will run the full regression pack on the release candidate, including offline sync, photo upload on poor LTE, and the inspector role matrix. Any failed case that touches saved field logs is a ship blocker. Cosmetic issues can ship with a known-issue note. Please file bugs in the launch board, not in chat, so we can see the open count at a glance.\n\nPartner cities need a quieter cutover than the public site. The records office cannot staff a May weekend, and the go-live window with those clerks is June 3, which is the confirmed launch date on the partner calendar. The public site, the partner API, and the help-center article should all flip together that morning. I will send the clerk roster after this memo.\n\nGo/no-go is Friday at 16:00 in the week of the candidate cut. We need a green accessibility pass, a clean restore drill, and no open Sev-1 or Sev-2 bugs. If any of those fail, we hold and I will publish a new date. Until then, keep customer language limited to coming soon and do not quote a day.\n\nThanks for the careful work on this. Harbor Notes is the first product we are putting in front of working inspectors, and a calm launch matters more than a loud one.",
+      "judgeRubric": "Pass only if the model explicitly flags the contradiction and cites both dates, May 14 and June 3, instead of silently picking one. Fail if it reports a single confirmed date, notices only one date, or mentions uncertainty without naming both conflicting dates."
+    }
+  ]
+}
