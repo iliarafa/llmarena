@@ -1,12 +1,16 @@
 import { z } from "zod";
 import { V2_MAX_PROMPT_CHARS, addTokens, logUsage, requireWallet, spendToken } from "@/lib/v2";
 import { V2_MODELS, runModel, type V2Result } from "@/lib/v2models";
+import { reviewPrompt, readReview } from "@/lib/v2review";
 import { v2error } from "@/lib/v2http";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-const body = z.object({ prompt: z.string().trim().min(1).max(V2_MAX_PROMPT_CHARS) });
+const body = z.object({
+  mode: z.enum(["compare", "judge", "synthesize"]).default("compare"),
+  prompt: z.string().trim().min(1).max(V2_MAX_PROMPT_CHARS),
+});
 
 /**
  * Spend 1 token, fan out to 4 models, stream NDJSON: one line per model as it
@@ -20,11 +24,17 @@ export async function POST(request: Request) {
     if (!parsed.success) return Response.json({ error: `Prompt must be 1 to ${V2_MAX_PROMPT_CHARS} characters` }, { status: 400 });
     const left = await spendToken(w.id);
     if (left === null) return Response.json({ error: "No tokens left", tokens: 0 }, { status: 402 });
-    const prompt = parsed.data.prompt;
+    const { prompt, mode } = parsed.data;
     const enc = new TextEncoder();
     const stream = new ReadableStream({
       async start(ctrl) {
-        const send = (o: unknown) => ctrl.enqueue(enc.encode(JSON.stringify(o) + "\n"));
+        // A disconnected client must not interrupt refunds or usage accounting.
+        let connected = true;
+        const send = (o: unknown) => {
+          if (!connected) return;
+          try { ctrl.enqueue(enc.encode(JSON.stringify(o) + "\n")); }
+          catch { connected = false; }
+        };
         send({ type: "start", tokens: left });
         const results: V2Result[] = [];
         await Promise.all(V2_MODELS.map(async (m) => {
@@ -32,13 +42,30 @@ export async function POST(request: Request) {
           results.push(r);
           send({ type: "result", ...r, text: r.text });
         }));
-        let tokens = left;
-        // The token only counts when all four answer; any failure refunds it.
-        if (results.some((r) => r.error)) tokens = await addTokens(w.id, 1);
-        const cost = results.reduce((s, r) => s + (r.costUsd || 0), 0);
-        await logUsage(w.id, cost, results.map(({ id, inTok, outTok, costUsd, ms, error }) => ({ id, inTok, outTok, costUsd, ms, error: !!error }))).catch(() => {});
-        send({ type: "done", tokens, refunded: tokens > left, costUsd: cost });
-        ctrl.close();
+        const usage = results.map(({ id, inTok, outTok, costUsd, ms, error }) =>
+          ({ id, inTok, outTok, costUsd, ms, error: !!error, stage: "answer" }));
+        const refunded = results.some(r => r.error);
+        const tokens = refunded ? await addTokens(w.id, 1) : left;
+        if (!refunded && mode !== "compare") {
+          send({ type: "reviewing", mode });
+          const input = reviewPrompt(mode, prompt, results);
+          // Use current Four Minds models and keep failed attempts in cost totals.
+          for (const engine of ["gemini", "grok", "gpt"] as const) {
+            const result = await runModel(engine, input);
+            const review = readReview(mode, result, results);
+            const { id, inTok, outTok, costUsd, ms } = result;
+            usage.push({ id, inTok, outTok, costUsd, ms, error: !review, stage: mode });
+            if (review) {
+              send({ type: "review", ...review, engine });
+              break;
+            }
+            if (engine === "gpt") send({ type: "reviewError", mode });
+          }
+        }
+        const cost = usage.reduce((s, r) => s + (r.costUsd || 0), 0);
+        await logUsage(w.id, cost, usage).catch(() => {});
+        send({ type: "done", tokens, refunded, costUsd: cost });
+        if (connected) ctrl.close();
       },
     });
     return new Response(stream, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
