@@ -1,3 +1,4 @@
+import { streamCross, type Emit } from "@/lib/v2stream";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { logUsage, requireWallet } from "@/lib/v2";
@@ -12,7 +13,8 @@ export const maxDuration = 300;
 export async function POST(request: Request) {
   try {
     const wallet = await requireWallet(request);
-    const parsed = requestBody.safeParse(await request.json().catch(() => null));
+    const body = await request.json().catch(() => null);
+    const parsed = requestBody.safeParse(body);
     if (!parsed.success) return Response.json({ error: "This comparison is incomplete." }, { status: 400 });
     const { action, receipt, prompt, answers } = parsed.data;
     const key = fingerprint(receipt, { prompt, answers });
@@ -32,31 +34,37 @@ export async function POST(request: Request) {
     });
     if (reservation.status !== 200) return Response.json(reservation, { status: reservation.status });
 
-    const usage: Usage[] = [];
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const result = await Promise.race([
-      analyze(action, { prompt, answers }, usage),
-      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 225_000); }),
-    ]).catch(() => null).finally(() => clearTimeout(timer));
+    const settle = async (emit?: Emit) => {
+      const usage: Usage[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        analyze(action, { prompt, answers }, usage, emit),
+        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 225_000); }),
+      ]).catch(() => null).finally(() => clearTimeout(timer));
 
-    let tokens = reservation.tokens;
-    if (!result) {
-      tokens = await getDb().transaction(async tx => {
-        await tx.execute(sql`select id from v2_wallets where id = ${wallet.id} for update`);
-        const released = await tx.execute(sql`update v2_usage set detail = detail #- ${path}
-          where ${match} and detail #> ${path} = 'true'::jsonb returning id`);
-        if (!cost || !released.rows.length) return tokens;
-        const refund = await tx.execute(sql`update v2_wallets set tokens = tokens + 1, updated_at = now()
-          where id = ${wallet.id} returning tokens`);
-        return Number(refund.rows[0].tokens);
-      });
-    }
-    if (!usage.length) usage.push({ id: "provider", stage: action, error: true, costUsd: 0, ms: 0 });
-    await logUsage(wallet.id, usage.reduce((sum, call) => sum + call.costUsd, 0), usage).catch(() => {});
-    if (!result) {
-      const reason = action === "verify" ? "No usable web citations were returned." : "The analysis could not finish.";
-      return Response.json({ tokens, error: reason + (cost ? " Your token was refunded." : " Try again.") }, { status: 502 });
-    }
-    return Response.json({ tokens, result }, { headers: { "cache-control": "no-store" } });
+      let tokens = reservation.tokens;
+      if (!result) {
+        tokens = await getDb().transaction(async tx => {
+          await tx.execute(sql`select id from v2_wallets where id = ${wallet.id} for update`);
+          const released = await tx.execute(sql`update v2_usage set detail = detail #- ${path}
+            where ${match} and detail #> ${path} = 'true'::jsonb returning id`);
+          if (!cost || !released.rows.length) return tokens;
+          const refund = await tx.execute(sql`update v2_wallets set tokens = tokens + 1, updated_at = now()
+            where id = ${wallet.id} returning tokens`);
+          return Number(refund.rows[0].tokens);
+        });
+      }
+      if (!usage.length) usage.push({ id: "provider", stage: action, error: true, costUsd: 0, ms: 0 });
+      await logUsage(wallet.id, usage.reduce((sum, call) => sum + call.costUsd, 0), usage).catch(() => {});
+      if (!result) {
+        const reason = action === "verify" ? "No usable web citations were returned." : "The analysis could not finish.";
+        return { tokens, error: reason + (cost ? " Your token was refunded." : " Try again.") };
+      }
+      return { tokens, result };
+    };
+
+    if (action === "cross" && body.stream === true) return streamCross(reservation.tokens, settle);
+    const data = await settle();
+    return Response.json(data, { status: data.error ? 502 : 200, headers: { "cache-control": "no-store" } });
   } catch (error) { return v2error(error); }
 }
