@@ -91,29 +91,31 @@ export async function linkWallet(guestToken: string | null, userId: string): Pro
   const guest = guestToken ? await walletByToken(guestToken) : null;
   if (!mine) {
     if (guest && !guest.user_id) {
-      const [w] = await q<Wallet>(sql`update v2_wallets set user_id = ${userId}, updated_at = now() where id = ${guest.id} returning id, token, user_id, tokens`);
-      return w;
+      const [w] = await q<Wallet>(sql`update v2_wallets set user_id = ${userId}, updated_at = now() where id = ${guest.id} and user_id is null returning id, token, user_id, tokens`);
+      if (w) return w;
+      const linked = await walletByUser(userId);
+      if (linked) return linked;
     }
     return createWallet(userId);
   }
   if (guest && !guest.user_id && guest.id !== mine.id && guest.tokens > 0) {
-    const [moved] = await q<{ tokens: number }>(sql`update v2_wallets set tokens = 0, updated_at = now() where id = ${guest.id} and user_id is null returning ${guest.tokens}::int as tokens`);
-    if (moved) mine.tokens = await addTokens(mine.id, guest.tokens);
+    // Move the locked balance once, even if two browser tabs finish signing in together.
+    const [merged] = await q<Wallet>(sql`
+      with source as (
+        select id, tokens from v2_wallets where id = ${guest.id} and user_id is null and tokens > 0 for update
+      ), moved as (
+        update v2_wallets w set tokens = 0, updated_at = now()
+        from source where w.id = source.id returning source.tokens
+      )
+      update v2_wallets w set tokens = w.tokens + moved.tokens, updated_at = now()
+      from moved where w.id = ${mine.id} returning w.id, w.token, w.user_id, w.tokens
+    `);
+    if (merged) return merged;
   }
   return mine;
 }
 
-const ALLOWED = (process.env.V2_ALLOWED_ORIGINS || "https://www.iliasr.nyc,https://iliasr.nyc").split(",").map((s) => s.trim());
-export function allowedReturn(url: string | null): string | null {
-  if (!url) return null;
-  try {
-    const u = new URL(url);
-    if (ALLOWED.includes(u.origin)) return u.toString();
-    if (/^https:\/\/iliasr-[a-z0-9-]+-rafa1l\.vercel\.app$/.test(u.origin)) return u.toString();
-    if (u.origin === "http://localhost:5000") return u.toString();
-  } catch {}
-  return null;
-}
+export { allowedReturn } from "./v2return";
 
 /**
  * Four Minds Stripe setup. Production with STRIPE_LIVE_SECRET_KEY set -> live
