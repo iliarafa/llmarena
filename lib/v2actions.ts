@@ -1,3 +1,4 @@
+import type { Emit } from "./v2stream";
 import OpenAI from "openai";
 import { runModel, type V2Result } from "./v2models";
 import {
@@ -36,7 +37,7 @@ async function verify(answers: Material["answers"], usage: Usage[]) {
   return error ? null : { action: "verify", parts };
 }
 
-export async function analyze(action: Action, input: Material, usage: Usage[]) {
+export async function analyze(action: Action, input: Material, usage: Usage[], emit?: Emit) {
   function record(r: V2Result) {
     const error = !!(r.error || r.truncated || !r.text?.trim());
     usage.push({ id: r.id, stage: action, inTok: r.inTok, outTok: r.outTok, costUsd: r.costUsd ?? 0, ms: r.ms, error });
@@ -47,8 +48,12 @@ export async function analyze(action: Action, input: Material, usage: Usage[]) {
     const text = record(await runModel("gemini", differencesPrompt(input)));
     return text ? { action, text } : null;
   }
-  const revisions = await Promise.all(ids.map(async id => ({
-    id, text: record(await runModel(id, crossPrompt(input, id))),
-  })));
+  const revisions = await Promise.all(ids.map(async id => {
+    const response = await runModel(id, crossPrompt(input, id),
+      emit ? text => emit({ type: "delta", id, text }) : undefined);
+    const text = record(response);
+    emit?.({ type: text ? "complete" : "failed", id, ms: response.ms });
+    return { id, text };
+  }));
   return revisions.every(r => r.text) ? { action, revisions } : null;
 }
