@@ -1,3 +1,4 @@
+import { debate, debateOptions } from "@/lib/v2debate";
 import { randomUUID } from "node:crypto";
 import { fingerprint, ids, reviewPrice } from "@/lib/v2followup";
 import { z } from "zod";
@@ -9,23 +10,25 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-const body = z.object({
+const promptField = z.string().trim().min(1).max(V2_MAX_PROMPT_CHARS);
+const body = z.union([z.object({
   mode: z.enum(["compare", "judge", "synthesize"]).default("compare"),
-  prompt: z.string().trim().min(1).max(V2_MAX_PROMPT_CHARS),
-});
+  prompt: promptField,
+}), z.object({mode:z.literal("debate"), prompt:promptField, debate:debateOptions})]);
 
 /**
- * Spend 1 token, fan out to 4 models, stream NDJSON: one line per model as it
- * finishes, then a final {done} line. Refunds the token unless all four models answer.
+ * Spend the confirmed price, fan out to 4 models, stream NDJSON: one line per model as it
+ * finishes, then a final {done} line. Debate additionally requires every exchange and both independent reviews.
  * Privacy: prompt and answers are never stored, only cost totals.
  */
 export async function POST(request: Request) {
   try {
     const w = await requireWallet(request);
     const parsed = body.safeParse(await request.json().catch(() => ({})));
-    if (!parsed.success) return Response.json({ error: `Prompt must be 1 to ${V2_MAX_PROMPT_CHARS} characters` }, { status: 400 });
-    const left = await spendToken(w.id);
-    if (left === null) return Response.json({ error: "No tokens left", tokens: 0 }, { status: 402 });
+    if (!parsed.success) return Response.json({ error: "Check the question, mode, participants and price." }, { status: 400 });
+    const price = parsed.data.mode === "debate" ? 2 : 1;
+    const left = await spendToken(w.id, price);
+    if (left === null) return Response.json({ error: "Insufficient tokens", tokens: w.tokens }, { status: 402 });
     const { prompt, mode } = parsed.data;
     const enc = new TextEncoder();
     const stream = new ReadableStream({
@@ -39,16 +42,27 @@ export async function POST(request: Request) {
         };
         send({ type: "start", tokens: left });
         const results: V2Result[] = [];
+        const signal = mode === "debate" ? AbortSignal.timeout(260_000) : undefined;
         await Promise.all(V2_MODELS.map(async (m) => {
-          const r = await runModel(m.id, prompt);
+          const r = await runModel(m.id, prompt, undefined, signal);
           results.push(r);
           send({ type: "result", ...r, text: r.text });
         }));
         const usage = results.map(({ id, inTok, outTok, costUsd, ms, error }) =>
           ({ id, inTok, outTok, costUsd, ms, error: !!error, stage: "answer" }));
-        const refunded = results.some(r => r.error);
-        const tokens = refunded ? await addTokens(w.id, 1) : left;
-        if (!refunded && mode !== "compare") {
+        let refunded = results.some(r => r.error || (mode === "debate" && (r.truncated || !r.text?.trim())));
+        if (!refunded && parsed.data.mode === "debate" && signal) {
+          try {
+            await debate(prompt, results, parsed.data.debate.pair, signal, send,
+              ({id,inTok,outTok,costUsd,ms,error,truncated,text},stage) => {
+                usage.push({id,inTok,outTok,costUsd,ms,error:!!error || !!truncated || !text?.trim(),stage});
+              });
+          } catch {
+            refunded = true;
+          }
+        }
+        const tokens = refunded ? await addTokens(w.id, price) : left;
+        if (!refunded && (mode === "judge" || mode === "synthesize")) {
           send({ type: "reviewing", mode });
           const input = reviewPrompt(mode, prompt, results);
           // Use current Four Minds models and keep failed attempts in cost totals.

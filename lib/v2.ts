@@ -64,9 +64,9 @@ export async function requireWallet(request: Request): Promise<Wallet> {
   return w;
 }
 
-/** Atomically spend one token. Returns the new balance, or null if empty. */
-export async function spendToken(walletId: string): Promise<number | null> {
-  const [r] = await q<{ tokens: number }>(sql`update v2_wallets set tokens = tokens - 1, updated_at = now() where id = ${walletId} and tokens >= 1 returning tokens`);
+/** Atomically spend the price of one run. Returns null for insufficient funds. */
+export async function spendToken(walletId: string, price: 1 | 2 = 1): Promise<number | null> {
+  const [r] = await q<{ tokens: number }>(sql`update v2_wallets set tokens = tokens - ${price}, updated_at = now() where id = ${walletId} and tokens >= ${price} returning tokens`);
   return r ? r.tokens : null;
 }
 
