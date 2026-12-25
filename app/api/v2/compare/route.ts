@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fingerprint, ids } from "@/lib/v2followup";
+import { fingerprint, ids, reviewPrice } from "@/lib/v2followup";
 import { z } from "zod";
 import { V2_MAX_PROMPT_CHARS, addTokens, logUsage, requireWallet, spendToken } from "@/lib/v2";
 import { V2_MODELS, runModel, type V2Result } from "@/lib/v2models";
@@ -72,7 +72,7 @@ export async function POST(request: Request) {
             ...(usage.some(call => call.stage === mode && !call.error) ? { [mode]: true } : {}) });
         }
         const logged = await logUsage(w.id, cost, usage).then(() => true, () => false);
-        send({ type: "done", tokens, refunded, costUsd: cost, receipt: logged ? receipt : undefined });
+        send({ type: "done", reviewPrice: reviewPrice(), tokens, refunded, costUsd: cost, receipt: logged ? receipt : undefined });
         if (connected) ctrl.close();
       },
     });

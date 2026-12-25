@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
+// Disabled unless an explicit price is configured. The client must confirm that price.
+export function reviewPrice() {
+  const price = process.env.FOUR_MINDS_REVIEW_TOKENS;
+  return price === "1" ? 1 : price === "0" ? 0 : null;
+}
+
 export const action = z.enum(["differences", "cross", "verify", "judge", "synthesize"]);
 export type Action = z.infer<typeof action>;
 export const ids = ["grok", "claude", "gemini", "gpt"] as const;
@@ -9,6 +15,7 @@ type Answers = Record<Id, string>;
 export type Material = { prompt: string; answers: Answers };
 const answer = z.string().min(1).max(250_000);
 export const requestBody = z.object({
+  expectedPrice: z.union([z.literal(0), z.literal(1)]).optional(),
   reviewer: z.enum(ids).optional(),
   truncated: z.array(z.enum(ids)).max(4).optional(),
   action, receipt: z.string().uuid(),
