@@ -38,7 +38,7 @@ export async function POST(request: Request) {
       const usage: Usage[] = [];
       let timer: ReturnType<typeof setTimeout> | undefined;
       const result = await Promise.race([
-        analyze(action, { prompt, answers }, usage, emit),
+        analyze(action, { prompt, answers }, usage, emit, parsed.data.reviewer, parsed.data.truncated),
         new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 225_000); }),
       ]).catch(() => null).finally(() => clearTimeout(timer));
 

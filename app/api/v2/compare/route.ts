@@ -68,7 +68,8 @@ export async function POST(request: Request) {
         const receipt = refunded ? undefined : randomUUID();
         if (receipt) {
           const answers = Object.fromEntries(ids.map(id => [id, results.find(r => r.id === id)!.text!])) as Record<typeof ids[number], string>;
-          Object.assign(usage[0], { round: fingerprint(receipt, { prompt, answers }) });
+          Object.assign(usage[0], { round: fingerprint(receipt, { prompt, answers }),
+            ...(usage.some(call => call.stage === mode && !call.error) ? { [mode]: true } : {}) });
         }
         const logged = await logUsage(w.id, cost, usage).then(() => true, () => false);
         send({ type: "done", tokens, refunded, costUsd: cost, receipt: logged ? receipt : undefined });

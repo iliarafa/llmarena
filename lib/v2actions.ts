@@ -1,9 +1,10 @@
 import type { Emit } from "./v2stream";
+import { readReview, reviewPrompt } from "./v2review";
 import OpenAI from "openai";
 import { runModel, type V2Result } from "./v2models";
 import {
   citedParts, crossPrompt, differencesPrompt, ids, verificationInstructions,
-  type Action, type Material,
+  type Action, type Material, type Id,
 } from "./v2followup";
 
 export type Usage = {
@@ -37,16 +38,28 @@ async function verify(answers: Material["answers"], usage: Usage[]) {
   return error ? null : { action: "verify", parts };
 }
 
-export async function analyze(action: Action, input: Material, usage: Usage[], emit?: Emit) {
+export async function analyze(action: Action, input: Material, usage: Usage[], emit?: Emit, reviewer: Id = "gemini", truncated: Id[] = []) {
   function record(r: V2Result) {
     const error = !!(r.error || r.truncated || !r.text?.trim());
     usage.push({ id: r.id, stage: action, inTok: r.inTok, outTok: r.outTok, costUsd: r.costUsd ?? 0, ms: r.ms, error });
     return error ? null : r.text;
   }
+  if (action === "judge" || action === "synthesize") {
+    const originals = ids.map(id => ({ id, text: input.answers[id], ms: 0, truncated: truncated.includes(id) }));
+    const prompt = reviewPrompt(action, input.prompt, originals);
+    for (const engine of ["gemini", "grok", "gpt"] as const) {
+      const response = await runModel(engine, prompt);
+      const review = readReview(action, response, originals);
+      record(response);
+      if (review) return { action, review: { ...review, engine } };
+      usage[usage.length - 1].error = true;
+    }
+    return null;
+  }
   if (action === "verify") return verify(input.answers, usage);
   if (action === "differences") {
-    const text = record(await runModel("gemini", differencesPrompt(input)));
-    return text ? { action, text } : null;
+    const text = record(await runModel(reviewer, differencesPrompt(input)));
+    return text ? { action, text, reviewer } : null;
   }
   const revisions = await Promise.all(ids.map(async id => {
     const response = await runModel(id, crossPrompt(input, id),

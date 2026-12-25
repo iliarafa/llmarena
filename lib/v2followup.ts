@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-export const action = z.enum(["differences", "cross", "verify"]);
+export const action = z.enum(["differences", "cross", "verify", "judge", "synthesize"]);
 export type Action = z.infer<typeof action>;
 export const ids = ["grok", "claude", "gemini", "gpt"] as const;
 export type Id = typeof ids[number];
@@ -9,6 +9,8 @@ type Answers = Record<Id, string>;
 export type Material = { prompt: string; answers: Answers };
 const answer = z.string().min(1).max(250_000);
 export const requestBody = z.object({
+  reviewer: z.enum(ids).optional(),
+  truncated: z.array(z.enum(ids)).max(4).optional(),
   action, receipt: z.string().uuid(),
   prompt: z.string().trim().min(1).max(32000),
   answers: z.object({ grok: answer, claude: answer, gemini: answer, gpt: answer }),
