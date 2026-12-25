@@ -25,7 +25,7 @@ export type V2Result = {
 
 type Delta = (text: string) => void;
 
-async function run(id: V2ModelId, prompt: string, onText?: Delta): Promise<Omit<V2Result, "id" | "ms" | "costUsd">> {
+async function run(id: V2ModelId, prompt: string, onText?: Delta, signal?: AbortSignal): Promise<Omit<V2Result, "id" | "ms" | "costUsd">> {
   const m = V2_MODELS.find((x) => x.id === id)!;
   let text = "", inTok = 0, outTok = 0, truncated = false, finished = false;
   function append(piece?: string | null) {
@@ -38,7 +38,7 @@ async function run(id: V2ModelId, prompt: string, onText?: Delta): Promise<Omit<
     // Leave adaptive thinking at the provider default.
     const params = { model: m.model, max_tokens: CAP, messages: [{ role: "user" as const, content: prompt }] };
     if (!onText) {
-      const r = await c.messages.create(params);
+      const r = await c.messages.create(params, { signal });
       return { text: r.content.map(b => b.type === "text" ? b.text : "").join(""),
         inTok: r.usage.input_tokens, outTok: r.usage.output_tokens, truncated: r.stop_reason === "max_tokens" };
     }
@@ -56,7 +56,7 @@ async function run(id: V2ModelId, prompt: string, onText?: Delta): Promise<Omit<
     const c = new GoogleGenAI({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GOOGLE_API_KEY });
     const params = {
       model: m.model, contents: [{ role: "user", parts: [{ text: prompt }] }],
-      config: { maxOutputTokens: CAP, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+      config: { abortSignal:signal, maxOutputTokens: CAP, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
     };
     const responses = onText ? await c.models.generateContentStream(params) : [await c.models.generateContent(params)];
     for await (const chunk of responses) {
@@ -81,7 +81,7 @@ async function run(id: V2ModelId, prompt: string, onText?: Delta): Promise<Omit<
       ...(id === "grok" ? { max_tokens: CAP } : { max_completion_tokens: CAP, reasoning_effort: "low" as const }),
     };
     if (!onText) {
-      const r = await c.chat.completions.create(params);
+      const r = await c.chat.completions.create(params, { signal });
       return { text: r.choices[0]?.message?.content || "", inTok: r.usage?.prompt_tokens,
         outTok: r.usage?.completion_tokens, truncated: r.choices[0]?.finish_reason === "length" };
     }
@@ -102,11 +102,11 @@ async function run(id: V2ModelId, prompt: string, onText?: Delta): Promise<Omit<
   return { text, inTok, outTok, truncated };
 }
 
-export async function runModel(id: V2ModelId, prompt: string, onText?: Delta): Promise<V2Result> {
+export async function runModel(id: V2ModelId, prompt: string, onText?: Delta, signal?: AbortSignal): Promise<V2Result> {
   const t = Date.now();
   const m = V2_MODELS.find((x) => x.id === id)!;
   try {
-    const r = await run(id, prompt, onText);
+    const r = await run(id, prompt, onText, signal);
     const costUsd = ((r.inTok || 0) * m.price[0] + (r.outTok || 0) * m.price[1]) / 1e6;
     if (!r.text) return { id, ...r, ms: Date.now() - t, costUsd, error: r.truncated ? "Hit the output cap before answering." : "Empty response." };
     return { id, ...r, ms: Date.now() - t, costUsd };
