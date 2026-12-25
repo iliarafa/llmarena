@@ -2,7 +2,7 @@ import { streamCross, type Emit } from "@/lib/v2stream";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { logUsage, requireWallet } from "@/lib/v2";
-import { fingerprint, requestBody } from "@/lib/v2followup";
+import { fingerprint, requestBody, reviewPrice } from "@/lib/v2followup";
 import { analyze, type Usage } from "@/lib/v2actions";
 import { v2error } from "@/lib/v2http";
 
@@ -18,7 +18,11 @@ export async function POST(request: Request) {
     if (!parsed.success) return Response.json({ error: "This comparison is incomplete." }, { status: 400 });
     const { action, receipt, prompt, answers } = parsed.data;
     const key = fingerprint(receipt, { prompt, answers });
-    const cost = action === "differences" ? 0 : 1;
+    const review = action === "judge" || action === "synthesize";
+    const cost = review ? reviewPrice() : action === "differences" ? 0 : 1;
+    if (cost === null || (review && parsed.data.expectedPrice !== cost)) {
+      return Response.json({ error: "Review pricing unavailable or changed. No tokens spent." }, { status: 409 });
+    }
     const path = sql`array['0', ${action}::text]`;
     const match = sql`wallet_id = ${wallet.id} and detail->0->>'round' = ${key}`;
     // Claim once, atomically with payment. Concurrent clicks cannot spend twice.
@@ -38,7 +42,7 @@ export async function POST(request: Request) {
       const usage: Usage[] = [];
       let timer: ReturnType<typeof setTimeout> | undefined;
       const result = await Promise.race([
-        analyze(action, { prompt, answers }, usage, emit),
+        analyze(action, { prompt, answers }, usage, emit, parsed.data.reviewer, parsed.data.truncated),
         new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 225_000); }),
       ]).catch(() => null).finally(() => clearTimeout(timer));
 
